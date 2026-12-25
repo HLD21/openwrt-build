@@ -12,6 +12,7 @@ uci commit network
 uci commit dhcp
 [ -x /etc/init.d/passwall ] && /etc/init.d/passwall disable
 [ -x /etc/init.d/open-box ] && /etc/init.d/open-box enable
+uci set luci.main.mediaurlbase='/luci-static/argon' 2>/dev/null && uci commit luci
 uci set rtp2httpd.@rtp2httpd[0].port="5188" 2>/dev/null || true
 uci commit rtp2httpd 2>/dev/null || true
 exit 0
