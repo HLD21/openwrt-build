@@ -1,0 +1,74 @@
+name: Build OpenWrt 25.12.7 x86/64 slim
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost "$AGENT_TOOLSDIRECTORY" || true
+          sudo docker image prune -af || true
+          df -h /
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential clang flex bison g++ gawk gcc-multilib g++-multilib gettext git libncurses5-dev libssl-dev python3-setuptools rsync swig unzip zlib1g-dev file wget curl ccache libelf-dev
+      - name: Clone OpenWrt v25.12.7
+        run: git clone --depth 1 --branch v25.12.7 https://github.com/openwrt/openwrt.git openwrt
+      - name: Cache downloads
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: openwrt-dl-25.12.7-${{ hashFiles('config.seed') }}
+          restore-keys: openwrt-dl-25.12.7-
+      - name: Setup feeds, custom packages, config, presets
+        run: |
+          cp feeds.conf openwrt/feeds.conf
+          cd openwrt
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+          cp -r ../package/vlmcsd ../package/luci-app-vlmcsd package/
+          # .lmo is binary and not in git; regenerate from .po with luci's po2lmo
+          gcc -O2 -o /tmp/po2lmo feeds/luci/modules/luci-base/src/po2lmo.c
+          /tmp/po2lmo package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.po package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.lmo
+          ls -l package/luci-app-vlmcsd/files/luci/i18n/
+          cp ../config.seed .config
+          mkdir -p files/etc/uci-defaults
+          cp ../files/etc/uci-defaults/99-seeker-bypass files/etc/uci-defaults/
+          chmod +x files/etc/uci-defaults/99-seeker-bypass
+          make defconfig
+          echo "=== docker check (must be empty) ==="
+          grep -E '^CONFIG_PACKAGE_(docker|dockerd|docker-compose|luci-app-dockerman|containerd|runc)=y' .config && exit 1 || echo OK-no-docker
+          grep -E '^CONFIG_PACKAGE_(luci-app-passwall|rtp2httpd|luci-theme-argon|vlmcsd|luci-app-vlmcsd|kmod-tun|kmod-veth)=y' .config
+      - name: Download sources
+        run: cd openwrt && make download -j$(nproc) V=s || make download -j1 V=s
+      - name: Build
+        run: |
+          cd openwrt
+          export CCACHE_DIR=$HOME/.ccache
+          make -j$(nproc) V=s || make -j1 V=s
+      - name: Collect firmware
+        run: |
+          mkdir -p out
+          cp openwrt/bin/targets/x86/64/*.img.gz openwrt/bin/targets/x86/64/*.manifest openwrt/bin/targets/x86/64/sha256sums out/ 2>/dev/null || true
+          ls -lh out/; cat out/*.manifest | grep -iE 'docker|dockerd|containerd' && exit 1 || echo OK-manifest-no-docker
+          grep -E 'passwall|rtp2httpd|argon|vlmcsd' out/*.manifest || true
+          cd out && sha256sum *.img.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-25.12.7-x86-64-slim
+          path: out/
+          retention-days: 14
+      - name: Publish firmware to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-${{ github.run_number }}"
+          gh release create "$tag" out/* --repo "${{ github.repository }}" --title "OpenWrt 25.12.7 x86/64 slim $tag" --notes "GitHub Actions build ${{ github.run_number }} (commit ${{ github.sha }}). No Docker; PassWall disabled by default, rtp2httpd 5188, Argon, vlmcsd. Bypass preset 10.10.10.2/gw 10.10.10.1/DHCP off." || gh release upload "$tag" out/* --repo "${{ github.repository }}" --clobber
