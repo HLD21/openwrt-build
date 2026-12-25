@@ -36,8 +36,8 @@ jobs:
           ./scripts/feeds install -a
           cp -r ../package/vlmcsd ../package/luci-app-vlmcsd package/
           # .lmo is binary and not in git; regenerate from .po with luci's po2lmo
-          gcc -O2 -o /tmp/po2lmo feeds/luci/modules/luci-base/src/po2lmo.c
-          /tmp/po2lmo package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.po package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.lmo
+          make -C feeds/luci/modules/luci-base/src po2lmo
+          feeds/luci/modules/luci-base/src/po2lmo package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.po package/luci-app-vlmcsd/files/luci/i18n/vlmcsd.zh-cn.lmo
           ls -l package/luci-app-vlmcsd/files/luci/i18n/
           cp ../config.seed .config
           mkdir -p files/etc/uci-defaults
